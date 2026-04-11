@@ -1,0 +1,11 @@
+node_modules/
+.wrangler/
+.dev.vars
+.env
+.venv/
+venv/
+.DS_Store
+.idea/
+coverage/
+dist/
+*.log

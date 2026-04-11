@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cc98-telegram-gatekeeper",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-04-11",
+  "observability": {
+    "enabled": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cc98-telegram-gatekeeper",
+      "database_id": "replace-with-your-d1-database-id"
+    }
+  ],
+  "vars": {
+    "APP_BASE_URL": "https://auth.example.com",
+    "BOT_USERNAME": "your_bot_username",
+    "CC98_CLIENT_ID": "replace-me",
+    "CC98_REDIRECT_URI": "https://auth.example.com/oauth/cc98/callback"
+  }
+}

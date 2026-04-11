@@ -1,0 +1,5 @@
+BOT_TOKEN=123456:replace-me
+BOT_USERNAME=your_bot_username
+TELEGRAM_WEBHOOK_SECRET=replace-me
+CC98_CLIENT_SECRET=replace-me
+STATE_SIGNING_SECRET=replace-me

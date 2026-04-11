@@ -1,0 +1,22 @@
+{
+  "name": "cc98-telegram-gatekeeper",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "db:migrate": "wrangler d1 migrations apply cc98-telegram-gatekeeper",
+    "db:migrate:local": "wrangler d1 migrations apply cc98-telegram-gatekeeper --local"
+  },
+  "dependencies": {
+    "grammy": "^1.38.3",
+    "hono": "^4.10.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260405.0",
+    "typescript": "^5.8.3",
+    "wrangler": "^4.11.1"
+  }
+}

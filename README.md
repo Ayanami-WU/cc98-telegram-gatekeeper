@@ -157,6 +157,94 @@ npx wrangler secret put CC98_CLIENT_SECRET
 npx wrangler secret put STATE_SIGNING_SECRET
 ```
 
+## Cloudflare Workers 部署
+
+### 方式一：使用 Wrangler 直接部署
+
+适合先在本地完成配置，再直接发布到 Cloudflare。
+
+1. 登录 Cloudflare
+
+```bash
+npx wrangler login
+```
+
+2. 确认 [wrangler.jsonc](./wrangler.jsonc) 中的 D1 `database_id`、`APP_BASE_URL`、`CC98_CLIENT_ID`、`CC98_REDIRECT_URI`、`BOT_USERNAME`、`GROUPS_CONFIG_JSON` 都已经替换为真实值
+
+3. 写入生产环境 secrets
+
+```bash
+npx wrangler secret put BOT_TOKEN
+npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
+npx wrangler secret put CC98_CLIENT_SECRET
+npx wrangler secret put STATE_SIGNING_SECRET
+```
+
+4. 执行生产 migration
+
+```bash
+npm run db:migrate
+```
+
+5. 部署 Worker
+
+```bash
+npm run deploy
+```
+
+部署完成后，Wrangler 会返回 Worker 地址。此时再继续配置自定义域名或 Telegram webhook。
+
+### 方式二：通过 Cloudflare Dashboard / GitHub 集成部署
+
+适合把仓库接到 Cloudflare，让 Worker 从 GitHub 自动构建和发布。
+
+1. 把当前仓库推送到 GitHub
+2. 在 Cloudflare Dashboard 进入 `Workers & Pages`
+3. 选择导入 GitHub 仓库并连接本项目
+4. 构建命令填写：
+
+```bash
+npm install
+```
+
+5. 部署命令填写：
+
+```bash
+npm run deploy
+```
+
+6. 在项目设置中配置：
+
+- 普通变量：`APP_BASE_URL`、`BOT_USERNAME`、`CC98_CLIENT_ID`、`CC98_REDIRECT_URI`、`GROUPS_CONFIG_JSON`
+- Secrets：`BOT_TOKEN`、`TELEGRAM_WEBHOOK_SECRET`、`CC98_CLIENT_SECRET`、`STATE_SIGNING_SECRET`
+- D1 绑定：binding name 必须为 `DB`
+
+如果你使用 Dashboard 管理 D1，也要确保绑定到和 `wrangler.jsonc` 一致的数据库。
+
+### 部署后的必要步骤
+
+1. 给 Worker 绑定生产域名，例如 `https://auth.example.com`
+2. 确认以下地址可访问：
+
+- `GET /`
+- `POST /telegram/webhook`
+- `GET /verify/start`
+- `GET /oauth/cc98/callback`
+
+3. 设置 Telegram webhook：
+
+```bash
+curl "https://api.telegram.org/bot<BOT_TOKEN>/setWebhook?url=https://<你的域名>/telegram/webhook&secret_token=<你的secret>"
+```
+
+4. 校验 webhook 状态：
+
+```bash
+curl "https://api.telegram.org/bot<BOT_TOKEN>/getWebhookInfo"
+```
+
+建议在 webhook 配置完成后，再用测试账号跑一遍完整的入群验证流程。
+
 ## 首次上线检查清单
 
 - 确认 `APP_BASE_URL` 与实际生产域名一致

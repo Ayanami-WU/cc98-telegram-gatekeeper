@@ -20,6 +20,29 @@ export async function verifyState(
   return timingSafeEqual(expected, signature);
 }
 
+export async function createSignedStateToken(value: string, secret: string): Promise<string> {
+  const signature = await signState(value, secret);
+  return `${value}.${signature}`;
+}
+
+export async function readSignedStateToken(
+  token: string,
+  secret: string,
+): Promise<string | null> {
+  const lastDot = token.lastIndexOf(".");
+  if (lastDot <= 0 || lastDot === token.length - 1) {
+    return null;
+  }
+
+  const value = token.slice(0, lastDot);
+  const signature = token.slice(lastDot + 1);
+  if (!(await verifyState(value, signature, secret))) {
+    return null;
+  }
+
+  return value;
+}
+
 async function importKey(secret: string): Promise<CryptoKey> {
   return crypto.subtle.importKey(
     "raw",
@@ -35,7 +58,7 @@ function toBase64Url(bytes: Uint8Array): string {
   return base64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
-function timingSafeEqual(left: string, right: string): boolean {
+export function timingSafeEqual(left: string, right: string): boolean {
   if (left.length !== right.length) {
     return false;
   }

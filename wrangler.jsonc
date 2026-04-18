@@ -15,8 +15,8 @@
   ],
   "vars": {
     "APP_BASE_URL": "https://auth.example.com",
-    "BOT_USERNAME": "your_bot_username",
     "CC98_CLIENT_ID": "replace-me",
-    "CC98_REDIRECT_URI": "https://auth.example.com/oauth/cc98/callback"
+    "CC98_REDIRECT_URI": "https://auth.example.com/oauth/cc98/callback",
+    "GROUPS_CONFIG_JSON": "[{\"key\":\"cc98-main\",\"name\":\"CC98 主群\",\"description\":\"完成 CC98 绑定后，管理员会在 nmBot 验证历史中认领这条记录。\",\"claimTtlMinutes\":30,\"opsNotes\":\"nmBot 私聊按钮请跳转到 /verify/start?group=cc98-main&username={userUserName}\"}]"
   }
 }

@@ -1,11 +1,12 @@
-import type { Env, PendingVerification } from "../types";
+import type { BindingRecord, Env, PendingVerification } from "../types";
 
 interface RawPendingVerification {
   state: string;
+  group_key: string | null;
   chat_id: number;
   telegram_user_id: number;
   user_chat_id: number | null;
-  status: string;
+  status: PendingVerification["status"];
   requested_at: string;
   expires_at: string;
   telegram_confirmed_at: string | null;
@@ -14,9 +15,12 @@ interface RawPendingVerification {
   approved_at: string | null;
 }
 
-export async function getBindingByTelegramUserId(env: Env, telegramUserId: number) {
+export async function getBindingByTelegramUserId(
+  env: Env,
+  telegramUserId: number,
+): Promise<BindingRecord | null> {
   const result = await env.DB.prepare(
-    `SELECT telegram_user_id, cc98_user_id, cc98_user_name, verified_at
+    `SELECT telegram_user_id, cc98_user_id, cc98_user_name, verified_at, last_state
      FROM bindings
      WHERE telegram_user_id = ?1`,
   )
@@ -26,15 +30,27 @@ export async function getBindingByTelegramUserId(env: Env, telegramUserId: numbe
       cc98_user_id: string;
       cc98_user_name: string;
       verified_at: string;
+      last_state: string;
     }>();
 
-  return result ?? null;
+  if (!result) {
+    return null;
+  }
+
+  return {
+    telegramUserId: result.telegram_user_id,
+    cc98UserId: result.cc98_user_id,
+    cc98UserName: result.cc98_user_name,
+    verifiedAt: result.verified_at,
+    lastState: result.last_state,
+  };
 }
 
 export async function upsertPendingVerification(
   env: Env,
   pending: {
     state: string;
+    groupKey: string;
     chatId: number;
     telegramUserId: number;
     userChatId: number | null;
@@ -44,9 +60,10 @@ export async function upsertPendingVerification(
 ): Promise<void> {
   await env.DB.prepare(
     `INSERT INTO pending_verifications (
-        state, chat_id, telegram_user_id, user_chat_id, status, requested_at, expires_at
-      ) VALUES (?1, ?2, ?3, ?4, 'pending', ?5, ?6)
+        state, group_key, chat_id, telegram_user_id, user_chat_id, status, requested_at, expires_at
+      ) VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7)
       ON CONFLICT(state) DO UPDATE SET
+        group_key = excluded.group_key,
         chat_id = excluded.chat_id,
         telegram_user_id = excluded.telegram_user_id,
         user_chat_id = excluded.user_chat_id,
@@ -60,6 +77,7 @@ export async function upsertPendingVerification(
   )
     .bind(
       pending.state,
+      pending.groupKey,
       pending.chatId,
       pending.telegramUserId,
       pending.userChatId,
@@ -74,7 +92,7 @@ export async function getPendingByState(
   state: string,
 ): Promise<PendingVerification | null> {
   const row = await env.DB.prepare(
-    `SELECT state, chat_id, telegram_user_id, user_chat_id, status, requested_at, expires_at,
+    `SELECT state, group_key, chat_id, telegram_user_id, user_chat_id, status, requested_at, expires_at,
             telegram_confirmed_at, cc98_user_id, cc98_user_name, approved_at
      FROM pending_verifications
      WHERE state = ?1`,
@@ -100,7 +118,8 @@ export async function markVerificationExpired(env: Env, state: string): Promise<
   await env.DB.prepare(
     `UPDATE pending_verifications
      SET status = 'expired'
-     WHERE state = ?1`,
+     WHERE state = ?1
+       AND status != 'approved'`,
   )
     .bind(state)
     .run();
@@ -163,6 +182,7 @@ export async function insertAuditLog(
 function mapPending(row: RawPendingVerification): PendingVerification {
   return {
     state: row.state,
+    groupKey: row.group_key,
     chatId: row.chat_id,
     telegramUserId: row.telegram_user_id,
     userChatId: row.user_chat_id,

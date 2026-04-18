@@ -1,14 +1,23 @@
 # CC98 Telegram Gatekeeper
 
-一个运行在 Cloudflare Workers 上的 MVP，用于把 Telegram 入群申请和 CC98 OpenID 验证绑定起来。
+一个运行在 Cloudflare Workers 上的 Telegram 入群验证服务。用户申请加入群组后，bot 会先在私聊里确认 Telegram 身份，再引导用户完成 CC98 登录，最后自动批准 join request。
 
-流程如下：
+这条分支是“原生 Telegram 验证闭环”模式：
 
-1. 用户申请加入开启 join request 的 Telegram 群。
-2. bot 收到 `chat_join_request`，私聊用户一个验证按钮。
-3. 用户在私聊里点按钮，bot 确认 Telegram 身份。
-4. 用户跳转到 CC98 完成登录。
-5. Worker 回调成功后写入绑定关系，并自动批准这次入群申请。
+- 继续使用 Telegram `chat_join_request`
+- 继续使用 `pending_verifications + bindings + audit_logs`
+- 支持多群配置
+- 不引入 nmBot 认领流，也不引入人工放行后台
+
+## 流程概览
+
+1. 用户申请加入一个开启了 join request 的 Telegram 群。
+2. bot 收到 `chat_join_request`，按 `chat_id` 匹配 `GROUPS_CONFIG_JSON`。
+3. 若用户已有长期绑定，则自动放行。
+4. 若用户尚未绑定，则 bot 私聊下发深链按钮。
+5. 用户在私聊里点击按钮，bot 确认 Telegram 身份，并生成带签名的 `/verify/start` 链接。
+6. 用户完成 CC98 登录。
+7. Worker 回调成功后写入 `bindings`，更新 `pending_verifications`，并自动调用 Telegram `approveChatJoinRequest`。
 
 ## 技术栈
 
@@ -16,6 +25,16 @@
 - Hono
 - grammY
 - Cloudflare D1
+
+## 数据模型
+
+沿用三张主表：
+
+- `pending_verifications`: 单次入群验证请求
+- `bindings`: Telegram 用户与 CC98 账号的长期绑定
+- `audit_logs`: 关键事件审计轨迹
+
+新增 migration 会给 `pending_verifications` 增加 `group_key`，用于把验证请求和群配置关联起来。
 
 ## 本地准备
 
@@ -37,7 +56,7 @@ npx wrangler d1 create cc98-telegram-gatekeeper
 npm run db:migrate:local
 ```
 
-4. 复制示例 secret 文件
+4. 复制示例配置
 
 ```bash
 cp .dev.vars.example .dev.vars
@@ -49,6 +68,7 @@ cp .dev.vars.example .dev.vars
 - `BOT_USERNAME`
 - `CC98_CLIENT_ID`
 - `CC98_REDIRECT_URI`
+- `GROUPS_CONFIG_JSON`
 
 6. 编辑 `.dev.vars` 中的敏感信息：
 
@@ -58,19 +78,50 @@ cp .dev.vars.example .dev.vars
 - `CC98_CLIENT_SECRET`
 - `STATE_SIGNING_SECRET`
 
+## `GROUPS_CONFIG_JSON` 格式
+
+配置必须是数组，示例：
+
+```json
+[
+  {
+    "key": "cc98-main",
+    "chatId": -1001234567890,
+    "name": "CC98 主群",
+    "description": "完成 CC98 绑定后，系统会自动批准你的入群申请。",
+    "verificationTtlMinutes": 30
+  },
+  {
+    "key": "cc98-dev",
+    "chatId": -1009876543210,
+    "name": "CC98 开发群",
+    "description": "开发群同样要求先完成 CC98 登录。",
+    "verificationTtlMinutes": 10
+  }
+]
+```
+
+字段说明：
+
+- `key`: 群组配置唯一标识
+- `chatId`: Telegram 群的真实 `chat_id`
+- `name`: 页面和 bot 文案里展示的群名
+- `description`: 验证页展示文案，可选
+- `verificationTtlMinutes`: 本群验证入口有效期，默认 30 分钟
+
 ## CC98 应用配置
 
 前往 `https://openid.cc98.org/App/Create` 创建应用：
 
-- 回调地址填 `https://你的域名/oauth/cc98/callback`
+- 回调地址填写 `https://你的域名/oauth/cc98/callback`
 - 授权类型选择授权码验证
 - 授权领域选择用户标识
 
 ## Telegram 配置
 
 1. 用 `@BotFather` 创建 bot，拿到 token。
-2. 把 bot 拉进目标群，授予“批准入群请求”权限。
-3. 群设置里开启 join request / approve new members。
+2. 把 bot 拉进目标群，并授予“批准入群请求”权限。
+3. 在目标群开启 join request / approve new members。
 4. 设置 webhook：
 
 ```bash
@@ -97,7 +148,7 @@ npm run check
 npm run deploy
 ```
 
-生产环境 secret 建议用 Wrangler 写入：
+生产环境建议写入 secrets：
 
 ```bash
 npx wrangler secret put BOT_TOKEN
@@ -106,138 +157,33 @@ npx wrangler secret put CC98_CLIENT_SECRET
 npx wrangler secret put STATE_SIGNING_SECRET
 ```
 
-如果你不想把 `BOT_USERNAME` 放在 `wrangler.jsonc` 里，也可以改为环境变量或 secret，但源码里它是必填项。
-
-## GitHub 后接入 Cloudflare
-
-1. 推送仓库到 GitHub。
-2. 在 Cloudflare Dashboard 里导入该仓库。
-3. 设置 build/deploy 命令为 `npm install && npm run deploy`。
-4. 绑定 D1 数据库和自定义域名。
-5. 部署完成后再执行 Telegram `setWebhook`。
-
 ## 首次上线检查清单
 
-上线前：
+- 确认 `APP_BASE_URL` 与实际生产域名一致
+- 确认 `CC98_REDIRECT_URI` 与 CC98 应用后台配置完全一致
+- 确认 `BOT_USERNAME` 为不带 `@` 的 bot 用户名
+- 确认 `GROUPS_CONFIG_JSON` 中每个 `chatId` 都对应真实 Telegram 群
+- 确认 `BOT_TOKEN`、`TELEGRAM_WEBHOOK_SECRET`、`CC98_CLIENT_SECRET`、`STATE_SIGNING_SECRET` 已写入
+- 确认 migration 已执行，`pending_verifications.group_key` 已生效
+- 确认 bot 能私聊申请者；若用户从未启动 bot，Telegram 可能无法发送私聊消息
 
-- 确认 `APP_BASE_URL` 与实际生产域名一致，例如 `https://auth.example.com`
-- 确认 `CC98_REDIRECT_URI` 与 CC98 应用后台填写的回调地址完全一致
-- 确认 `BOT_USERNAME` 填的是不带 `@` 的 bot 用户名
-- 确认 `BOT_TOKEN`、`CC98_CLIENT_SECRET`、`STATE_SIGNING_SECRET` 已写入 Wrangler secret
-- 确认 D1 已创建，并且 `wrangler.jsonc` 中的 `database_id` 已替换为真实值
-- 确认 migration 已执行，`pending_verifications`、`bindings`、`audit_logs` 三张表都已创建
-- 确认 Telegram 群已开启 join request，且 bot 具有批准入群请求权限
-- 确认 bot 能私聊申请者；如果用户从未启动 bot，Telegram 可能无法下发私聊消息
-
-首次部署后：
+首次部署后建议验证：
 
 - 访问 `GET /`，确认 Worker 正常返回服务状态
-- 调用 Telegram `setWebhook`，确认 webhook 地址和 `secret_token` 生效
-- 在 Telegram 群里用测试账号发起一次 join request
-- 确认 bot 私聊发出了验证按钮
-- 确认 `/verify/start` 页面可打开，并能跳转到 CC98
-- 确认 CC98 回调后用户被自动批准入群
-- 检查 D1 中 `bindings` 和 `audit_logs` 是否写入了预期记录
-- 再次用同一测试账号发起入群请求，确认已绑定用户能自动通过
+- 调用 Telegram `setWebhook` 后，再调用 `getWebhookInfo` 检查错误数
+- 用测试账号在已配置群里发起一次 join request
+- 确认 bot 私聊能发出验证按钮
+- 确认 `/verify/start` 页面能显示正确的群名
+- 确认 CC98 回调后 join request 自动批准
+- 再次用同一账号申请入群，确认已绑定用户可直接自动通过
+- 在 D1 里检查 `join_requested`、`telegram_confirmed`、`join_approved`、异常场景日志是否写入
 
-回滚前要点：
+## 当前限制
 
-- 如果 webhook 配置错误，先重新执行 `setWebhook`
-- 如果 D1 schema 有问题，先停止继续放量测试，修正 migration 后再重新部署
-- 如果批准逻辑异常，优先检查 bot 权限、群设置和 `BOT_TOKEN`
-
-## Cloudflare Dashboard 逐项配置说明
-
-### 1. 创建 Worker 项目
-
-在 Cloudflare Dashboard 中进入 `Workers & Pages`：
-
-- 如果你走 GitHub 集成，选择导入 GitHub 仓库
-- 如果你先本地部署，确保仓库里的 [wrangler.jsonc](./wrangler.jsonc) 已配置完成
-
-构建命令可用：
-
-```bash
-npm install
-```
-
-部署命令可用：
-
-```bash
-npm run deploy
-```
-
-### 2. 配置 Variables 和 Secrets
-
-在 Worker 项目的 `Settings` 或构建配置里填写：
-
-普通变量：
-
-- `APP_BASE_URL`
-- `BOT_USERNAME`
-- `CC98_CLIENT_ID`
-- `CC98_REDIRECT_URI`
-
-Secrets：
-
-- `BOT_TOKEN`
-- `TELEGRAM_WEBHOOK_SECRET`
-- `CC98_CLIENT_SECRET`
-- `STATE_SIGNING_SECRET`
-
-建议：
-
-- `APP_BASE_URL` 使用最终生产域名，不要混用 `workers.dev` 和自定义域名
-- `STATE_SIGNING_SECRET` 使用足够长的随机字符串
-
-### 3. 绑定 D1 数据库
-
-在 Dashboard 的 Worker 项目设置中绑定 D1：
-
-- binding name 必须是 `DB`
-- 绑定到你创建的 `cc98-telegram-gatekeeper` 数据库
-
-如果你是用 `wrangler.jsonc` 管理配置，也要确保其中的 `database_id` 与 Dashboard 中的数据库一致。
-
-### 4. 绑定生产域名
-
-在 `Triggers` 或域名配置页面中：
-
-- 给 Worker 绑定自定义域名，例如 `auth.example.com`
-- 确认最终可访问地址包含：
-  - `https://auth.example.com/`
-  - `https://auth.example.com/telegram/webhook`
-  - `https://auth.example.com/verify/start`
-  - `https://auth.example.com/oauth/cc98/callback`
-
-推荐使用自定义域名，而不是长期依赖 `*.workers.dev`。
-
-### 5. 配置 Telegram Webhook
-
-部署完成并确认域名生效后，再设置 webhook：
-
-```bash
-curl "https://api.telegram.org/bot<BOT_TOKEN>/setWebhook?url=https://<你的域名>/telegram/webhook&secret_token=<你的secret>"
-```
-
-设置完成后建议再调用一次 `getWebhookInfo` 检查：
-
-```bash
-curl "https://api.telegram.org/bot<BOT_TOKEN>/getWebhookInfo"
-```
-
-需要重点确认：
-
-- `url` 是否是生产域名下的 `/telegram/webhook`
-- 最近错误数是否为 0
-- 没有持续的 403 或 500
-
-### 6. 观察运行状态
-
-上线后优先看两类信号：
-
-- Worker 日志里是否有 webhook 403、CC98 callback 500、Telegram API 调用失败
-- D1 中是否持续写入 `join_requested`、`telegram_confirmed`、`join_approved` 等审计记录
+- 只支持 CC98 作为唯一验证源
+- 不提供人工放行后台
+- 群未配置时不会自动放行
+- 若用户无法接收 bot 私聊，需要先主动与 bot 交互一次
 
 如果日志中大量出现 `join_request_dm_failed`，通常说明用户没有先启动 bot，或者 Telegram 不允许 bot 主动私聊该用户。
 

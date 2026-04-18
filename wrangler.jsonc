@@ -17,6 +17,7 @@
     "APP_BASE_URL": "https://auth.example.com",
     "BOT_USERNAME": "your_bot_username",
     "CC98_CLIENT_ID": "replace-me",
-    "CC98_REDIRECT_URI": "https://auth.example.com/oauth/cc98/callback"
+    "CC98_REDIRECT_URI": "https://auth.example.com/oauth/cc98/callback",
+    "GROUPS_CONFIG_JSON": "[{\"key\":\"cc98-main\",\"chatId\":-1001234567890,\"name\":\"CC98 主群\",\"description\":\"完成 CC98 绑定后，系统会自动批准你的入群申请。\",\"verificationTtlMinutes\":30}]"
   }
 }
